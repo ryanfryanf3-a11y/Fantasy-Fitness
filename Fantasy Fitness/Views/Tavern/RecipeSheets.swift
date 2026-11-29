@@ -5,7 +5,8 @@
 
 import SwiftUI
 
-/// Rate on separate axes. Macro profile is computed, so it isn't rated here.
+/// Rate another player's shared recipe on separate axes; rating again replaces your
+/// earlier rating. Macro profile is computed, so it isn't rated here.
 struct RateRecipeSheet: View {
     let recipe: Recipe
 
@@ -21,6 +22,12 @@ struct RateRecipeSheet: View {
             Text(recipe.name)
                 .font(.alegreya(20, weight: .heavy))
                 .foregroundStyle(Theme.ink)
+            if recipe.myRating != nil {
+                Text("Your new rating replaces your earlier one.")
+                    .font(.alegreyaSans(15))
+                    .foregroundStyle(Theme.inkSecondary)
+                    .padding(.top, 2)
+            }
 
             VStack(alignment: .leading, spacing: 14) {
                 axis("Taste", $taste)
@@ -46,6 +53,13 @@ struct RateRecipeSheet: View {
                 .padding(.top, 22)
         }
         .presentationDetents([.medium, .large])
+        .onAppear {
+            if let mine = recipe.myRating {
+                taste = mine.taste
+                ease = mine.ease
+                cost = mine.cost
+            }
+        }
     }
 
     private func axis(_ name: String, _ value: Binding<Int>) -> some View {
@@ -68,6 +82,7 @@ struct CreateRecipeSheet: View {
     @State private var mealType: MealType = .dinner
     @State private var servings = 1
     @State private var ingredients: [RecipeIngredientDraft] = []
+    @State private var share = false
     @State private var isSearching = false
     @State private var isKeyboardUp = false
     @Environment(\.dismiss) private var dismiss
@@ -136,11 +151,14 @@ struct CreateRecipeSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 10)
 
-            Button("Save recipe") {
+            ShareToggle(isOn: $share)
+                .padding(.top, 18)
+
+            Button(share ? "Save and share" : "Save recipe") {
                 isSaving = true  // before the task starts, so a quick second tap can't save twice
                 Task {
                     if await store.createRecipe(name: name, mealType: mealType, servings: servings,
-                                                ingredients: ingredients) {
+                                                ingredients: ingredients, share: share) {
                         dismiss()
                     }
                     isSaving = false
@@ -182,6 +200,41 @@ struct CreateRecipeSheet: View {
             return countedCount == 1 ? "Counted from the ingredient above." : "Counted from all \(countedCount) ingredients."
         }
         return "Counted from \(countedCount) of \(ingredients.count) ingredients. Searched foods count; typed-in ones don't."
+    }
+}
+
+/// Upload to the community database while saving. Off by default.
+private struct ShareToggle: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) { isOn.toggle() }
+        } label: {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: isOn ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 24, weight: .bold))
+                    .foregroundStyle(isOn ? Theme.positiveText : Theme.outline.opacity(0.6))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Share with the community")
+                        .font(.alegreyaSans(17, weight: .bold))
+                        .foregroundStyle(Theme.ink)
+                    Text("Other players can find, log and rate it. Ratings start blank. You can share or unshare it later.")
+                        .font(.alegreyaSans(14))
+                        .foregroundStyle(Theme.inkSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .multilineTextAlignment(.leading)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Theme.checkboxFill))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Theme.outline.opacity(0.5), lineWidth: 2))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isOn ? [.isSelected, .isButton] : .isButton)
     }
 }
 

@@ -325,6 +325,9 @@ final class SyncService {
             .eq("eaten_on", value: today).execute().value
         async let sleep: [SleepLogRow] = client.from("sleep_logs").select("night_of, hours")
             .gte("night_of", value: LocalDate.yesterday()).order("night_of", ascending: false).limit(1).execute().value
+        // Tolerates a server that doesn't have the routines table yet.
+        async let routines: [RoutineRow]? = try? client.from("routines")
+            .select("preset_id, name, days, cycle_start").execute().value
 
         return ServerSnapshot(
             fetchedAt: .now,
@@ -341,7 +344,8 @@ final class SyncService {
             recipes: try await recipes,
             ingredients: try await ingredients,
             meals: try await meals,
-            lastSleep: try await sleep.first
+            lastSleep: try await sleep.first,
+            routine: await routines?.first
         )
     }
 

@@ -18,28 +18,7 @@ struct AppearanceEditorView: View {
     var body: some View {
         SheetScaffold(title: "Customize", closeLabel: "Cancel") {
             preview
-
-            section("Frame")
-            WoodSegmentedPicker(options: BodyType.allCases, selection: $draft.bodyType) { $0.name }
-
-            section("Skin tone")
-            SwatchPicker(swatches: Appearance.skinTones, selection: $draft.skinTone)
-
-            section("Hair")
-            FlowLayout(spacing: 10) {
-                ForEach(HairStyle.allCases) { style in
-                    HairOption(appearance: Appearance(bodyType: draft.bodyType, skinTone: draft.skinTone,
-                                                      hairStyle: style, hairColor: draft.hairColor),
-                               isSelected: style == draft.hairStyle) {
-                        withAnimation(.snappy) { draft.hairStyle = style }
-                    }
-                }
-            }
-
-            if draft.hairStyle != .shaved {
-                section("Hair color")
-                SwatchPicker(swatches: Appearance.hairColors, selection: $draft.hairColor)
-            }
+            AppearancePicker(appearance: $draft)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) { saveBar }
         .presentationDetents([.large])
@@ -47,13 +26,7 @@ struct AppearanceEditorView: View {
     }
 
     private var preview: some View {
-        VStack(spacing: 8) {
-            CharacterView(appearance: draft, equipped: gear)
-                .frame(height: 230)
-                .frame(maxWidth: .infinity)
-                .background(alignment: .bottom) {
-                    Ellipse().fill(Theme.outline.opacity(0.15)).frame(width: 120, height: 16).offset(y: -4)
-                }
+        AppearancePreview(appearance: draft, equipped: gear) {
             Button {
                 withAnimation(.snappy) { showsGear.toggle() }
             } label: {
@@ -62,16 +35,6 @@ struct AppearanceEditorView: View {
             .buttonStyle(.chunky(.wood, minHeight: 44, fullWidth: false, fontSize: 16))
             .disabled(store.player.equipped.isEmpty)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 12)
-        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.noteParchment))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.outline, lineWidth: 2))
-    }
-
-    private func section(_ title: String) -> some View {
-        KickerText(title)
-            .padding(.top, 20)
-            .padding(.bottom, 8)
     }
 
     private var saveBar: some View {
@@ -94,6 +57,73 @@ struct AppearanceEditorView: View {
                 .overlay(alignment: .top) { Rectangle().fill(Theme.outline).frame(height: 2) }
                 .ignoresSafeArea()
         )
+    }
+}
+
+/// The character on a parchment panel, with optional controls underneath.
+struct AppearancePreview<Accessory: View>: View {
+    let appearance: Appearance
+    var equipped: [Item] = []
+    @ViewBuilder var accessory: Accessory
+
+    var body: some View {
+        VStack(spacing: 8) {
+            CharacterView(appearance: appearance, equipped: equipped)
+                .frame(height: 230)
+                .frame(maxWidth: .infinity)
+                .background(alignment: .bottom) {
+                    Ellipse().fill(Theme.outline.opacity(0.15)).frame(width: 120, height: 16).offset(y: -4)
+                }
+            accessory
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 12)
+        .background(RoundedRectangle(cornerRadius: 16).fill(Theme.noteParchment))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Theme.outline, lineWidth: 2))
+    }
+}
+
+extension AppearancePreview where Accessory == EmptyView {
+    init(appearance: Appearance, equipped: [Item] = []) {
+        self.init(appearance: appearance, equipped: equipped) { EmptyView() }
+    }
+}
+
+/// Frame, skin tone, hairstyle and hair color pickers. Used by the Customize sheet and
+/// the last step of onboarding.
+struct AppearancePicker: View {
+    @Binding var appearance: Appearance
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            section("Frame")
+            WoodSegmentedPicker(options: BodyType.allCases, selection: $appearance.bodyType) { $0.name }
+
+            section("Skin tone")
+            SwatchPicker(swatches: Appearance.skinTones, selection: $appearance.skinTone)
+
+            section("Hair")
+            FlowLayout(spacing: 10) {
+                ForEach(HairStyle.allCases) { style in
+                    HairOption(appearance: Appearance(bodyType: appearance.bodyType, skinTone: appearance.skinTone,
+                                                      hairStyle: style, hairColor: appearance.hairColor),
+                               isSelected: style == appearance.hairStyle) {
+                        withAnimation(.snappy) { appearance.hairStyle = style }
+                    }
+                }
+            }
+
+            if appearance.hairStyle != .shaved {
+                section("Hair color")
+                SwatchPicker(swatches: Appearance.hairColors, selection: $appearance.hairColor)
+            }
+        }
+    }
+
+    private func section(_ title: String) -> some View {
+        KickerText(title)
+            .padding(.top, 20)
+            .padding(.bottom, 8)
     }
 }
 

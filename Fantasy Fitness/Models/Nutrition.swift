@@ -31,12 +31,27 @@ struct Ingredient: Hashable {
     var isCounted: Bool { foodID != nil }
 }
 
-/// Ratings are on separate axes; macro profile is computed, not rated.
+/// Averages of other players' ratings, on separate axes; macro profile is computed, not
+/// rated. A recipe starts with none when it's uploaded.
 struct RecipeRatings: Hashable {
     let taste: Double
     let ease: Double
     let cost: Double
     let count: Int
+
+    static let none = RecipeRatings(taste: 0, ease: 0, cost: 0, count: 0)
+
+    var isEmpty: Bool { count == 0 }
+
+    /// "1 rating", "12 ratings".
+    var countLabel: String { "\(count) \(count == 1 ? "rating" : "ratings")" }
+}
+
+/// The signed-in player's own rating of a shared recipe.
+struct MyRecipeRating: Hashable {
+    let taste: Int
+    let ease: Int
+    let cost: Int
 }
 
 enum MealType: String, CaseIterable {
@@ -55,6 +70,12 @@ struct Recipe: Identifiable, Hashable {
     let ingredients: [Ingredient]
     let ratings: RecipeRatings
     let isMine: Bool
+    /// In the community database, where other players can find, log and rate it.
+    var isShared: Bool
+    var myRating: MyRecipeRating? = nil
+
+    /// Players rate other players' shared recipes, never their own.
+    var canBeRated: Bool { isShared && !isMine }
 }
 
 /// Today's intake vs. targets. Calorie targets always have a floor; food is fuel.
@@ -85,34 +106,34 @@ extension Recipe {
                              Ingredient(name: "Whey protein", amount: "1 scoop"),
                              Ingredient(name: "Banana", amount: "1"),
                              Ingredient(name: "Peanut butter", amount: "1 tbsp")],
-               ratings: RecipeRatings(taste: 4.5, ease: 4.9, cost: 4.6, count: 212), isMine: false),
+               ratings: RecipeRatings(taste: 4.5, ease: 4.9, cost: 4.6, count: 212), isMine: false, isShared: true),
         Recipe(id: "ranger-bowl", name: "Ranger's Chicken Bowl", mealType: .lunch, minutes: 20, servings: 2,
                macros: Macros(calories: 640, protein: 52, carbs: 70, fat: 16),
                ingredients: [Ingredient(name: "Chicken thigh", amount: "300 g"),
                              Ingredient(name: "Jasmine rice", amount: "150 g dry"),
                              Ingredient(name: "Black beans", amount: "1 can"),
                              Ingredient(name: "Salsa", amount: "4 tbsp")],
-               ratings: RecipeRatings(taste: 4.7, ease: 4.1, cost: 4.3, count: 158), isMine: false),
+               ratings: RecipeRatings(taste: 4.7, ease: 4.1, cost: 4.3, count: 158), isMine: false, isShared: true),
         Recipe(id: "smiths-chili", name: "Smith's Chili", mealType: .dinner, minutes: 45, servings: 4,
                macros: Macros(calories: 580, protein: 44, carbs: 48, fat: 22),
                ingredients: [Ingredient(name: "Lean ground beef", amount: "500 g"),
                              Ingredient(name: "Kidney beans", amount: "2 cans"),
                              Ingredient(name: "Crushed tomatoes", amount: "1 can"),
                              Ingredient(name: "Onion", amount: "1")],
-               ratings: RecipeRatings(taste: 4.8, ease: 3.6, cost: 4.4, count: 301), isMine: false),
+               ratings: RecipeRatings(taste: 4.8, ease: 3.6, cost: 4.4, count: 301), isMine: false, isShared: true),
         Recipe(id: "monk-stirfry", name: "Monk's Tofu Stir-fry", mealType: .dinner, minutes: 25, servings: 2,
                macros: Macros(calories: 480, protein: 30, carbs: 50, fat: 18),
                ingredients: [Ingredient(name: "Firm tofu", amount: "400 g"),
                              Ingredient(name: "Broccoli", amount: "1 head"),
                              Ingredient(name: "Soy sauce", amount: "3 tbsp"),
                              Ingredient(name: "Brown rice", amount: "120 g dry")],
-               ratings: RecipeRatings(taste: 4.2, ease: 4.0, cost: 4.7, count: 87), isMine: false),
+               ratings: RecipeRatings(taste: 4.2, ease: 4.0, cost: 4.7, count: 87), isMine: false, isShared: true),
         Recipe(id: "paladin-pancakes", name: "Paladin's Protein Pancakes", mealType: .breakfast, minutes: 15, servings: 1,
                macros: Macros(calories: 450, protein: 40, carbs: 45, fat: 10),
                ingredients: [Ingredient(name: "Oat flour", amount: "60 g"),
                              Ingredient(name: "Egg whites", amount: "150 ml"),
                              Ingredient(name: "Greek yogurt", amount: "100 g"),
                              Ingredient(name: "Blueberries", amount: "a handful")],
-               ratings: RecipeRatings(taste: 4.4, ease: 4.3, cost: 4.2, count: 64), isMine: true),
+               ratings: .none, isMine: true, isShared: false),
     ]
 }

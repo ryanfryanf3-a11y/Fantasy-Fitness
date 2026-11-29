@@ -8,6 +8,7 @@ import SwiftUI
 struct QuestBoardView: View {
     @State private var selectedKind: QuestKind = .daily
     @State private var activeWorkout: ActiveWorkout?
+    @State private var showsRoutine = false
 
     @Environment(GameStore.self) private var store
 
@@ -15,6 +16,7 @@ struct QuestBoardView: View {
         BoardScreen {
             PlayerStatusBar(profile: store.player)
             BoardSign(title: "Quest Board")
+            ClassRoutineButton(profile: store.player, routine: store.routine) { showsRoutine = true }
             WoodSegmentedPicker(options: QuestKind.allCases, selection: $selectedKind, title: \.title)
             if let quest = store.quests[selectedKind] {
                 QuestScroll(quest: quest, actionLabel: store.workoutDraft == nil ? quest.kind.actionLabel : "Resume workout") {
@@ -34,6 +36,7 @@ struct QuestBoardView: View {
                 .padding(.top, 8)
         }
         .workoutSessionCover($activeWorkout)
+        .sheet(isPresented: $showsRoutine) { RoutineSheet() }
     }
 }
 
