@@ -32,6 +32,7 @@ final class GameStore {
     private(set) var dungeons: [Dungeon] = []
     private(set) var recipes: [Recipe] = []
     private(set) var rations = DailyRations(eaten: .zero, target: .zero)
+    private(set) var unlockedExams: [RankExam] = []
     private(set) var unlockedExam: RankExam?
     /// The player's training routine; daily quests are built from it. Nil for players
     /// who joined before routines (they get the class quest rotation until they pick one).
@@ -68,6 +69,7 @@ final class GameStore {
     var player: PlayerProfile { profile ?? .empty }
     var equippedIDs: Set<String> { Set(player.equipped.map(\.id)) }
     var refreshError: String? { sync.refreshError }
+    var unlockedExam: RankExam? { unlockedExams.first }
 
     /// The next uploaded workout to celebrate, once nothing full screen is in the way.
     var rewardReveal: RewardReveal? {
@@ -161,7 +163,7 @@ final class GameStore {
         inventory = []
         dungeons = []
         recipes = []
-        unlockedExam = nil
+        unlockedExams = []
         workoutDraft = nil
     }
 
@@ -307,7 +309,7 @@ final class GameStore {
 
         let cleared = Set(snapshot.clearedDungeonIDs)
         dungeons = snapshot.dungeons.map { $0.dungeon(playerRank: snapshot.profile.rank, cleared: cleared) }
-        unlockedExam = snapshot.exams.first?.exam(bodyweight: snapshot.profile.bodyweightLb)
+        unlockedExams = snapshot.exams.map { $0.exam(bodyweight: snapshot.profile.bodyweightLb) }
 
         let ingredients = Dictionary(grouping: snapshot.ingredients, by: \.recipeID)
         recipes = snapshot.recipes.map { row in
@@ -346,6 +348,7 @@ final class GameStore {
         dungeons = Dungeon.sampleMap
         recipes = Recipe.samples
         rations = .sample
+        unlockedExams = [.sample]
         unlockedExam = .sample
         routine = RoutinePreset.presets(for: .warrior).first?.routine
         routine?.cycleStart = LocalDate.string(for: Calendar.current.date(byAdding: .day, value: -15, to: .now) ?? .now)
@@ -383,6 +386,17 @@ final class GameStore {
                 p_bodyweight_lb: bodyweightLb,
                 p_today: LocalDate.string()
             )).execute()
+        }
+    }
+
+    func updateBodyweight(_ bodyweightLb: Double) async -> Bool {
+        profile?.bodyweightLb = bodyweightLb
+        guard let client, let userID else { return true }
+        return await perform {
+            try await client.from("profiles")
+                .update(["bodyweight_lb": bodyweightLb])
+                .eq("id", value: userID)
+                .execute()
         }
     }
 

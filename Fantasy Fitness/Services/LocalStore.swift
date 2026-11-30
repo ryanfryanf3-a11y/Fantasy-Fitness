@@ -233,7 +233,7 @@ final class LocalStore {
 
     /// The unfinished workout to resume, if any.
     func draft(for user: UUID) -> WorkoutDraft? {
-        let descriptor = FetchDescriptor(predicate: #Predicate<LocalWorkout> { $0.userID == user && $0.finishedAt == nil })
+        let descriptor = FetchDescriptor(predicate: #Predicate<LocalWorkout> { $0.userID == user && $0.finishedAt == nil && !$0.isExam })
         return (try? context.fetch(descriptor))?.first.map { workout in
             WorkoutDraft(id: workout.id, questID: workout.questID, workoutDate: workout.workoutDate,
                          startedAt: workout.startedAt,
@@ -248,7 +248,8 @@ final class LocalStore {
     func add(_ set: LoggedSet, to session: WorkoutSession, user: UUID) throws {
         let workout = workout(id: session.id) ?? {
             let new = LocalWorkout(id: session.id, userID: user, questID: session.questID,
-                                   workoutDate: session.workoutDate, startedAt: session.startedAt)
+                                   workoutDate: session.workoutDate, startedAt: session.startedAt,
+                                   isExam: session.isExam)
             context.insert(new)
             return new
         }()

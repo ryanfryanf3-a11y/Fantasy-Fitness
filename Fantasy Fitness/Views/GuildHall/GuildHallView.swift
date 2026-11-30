@@ -14,6 +14,7 @@ struct GuildHallView: View {
     @State private var showingSettings = false
     @State private var showingLogMeal = false
     @State private var activeWorkout: ActiveWorkout?
+    @State private var activeExam: RankExam?
 
     private var profile: PlayerProfile { store.player }
     private var rations: DailyRations { store.rations }
@@ -81,11 +82,13 @@ struct GuildHallView: View {
             EnergyCard(energy: profile.energy, maxEnergy: profile.maxEnergy)
 
             BoardSectionHeader(title: "Notices")
-            if let exam = store.unlockedExam {
-                ExamNoticeCard(exam: exam, rotation: 0.8) {
-                    // TODO: launch Workout session in exam mode
+            if !store.unlockedExams.isEmpty {
+                ForEach(store.unlockedExams) { exam in
+                    ExamNoticeCard(exam: exam, rotation: 0.8) {
+                        activeExam = exam
+                    }
+                    .padding(.top, 8)
                 }
-                .padding(.top, 8)
             } else {
                 ParchmentCard(padding: 16) {
                     NoteHeading(title: "No notices", subtitle: "Keep training to unlock your next rank exam.")
@@ -99,6 +102,7 @@ struct GuildHallView: View {
             .padding(.top, 12)
         }
         .workoutSessionCover($activeWorkout)
+        .rankExamCover($activeExam, store: store)
         .sheet(isPresented: $showingLogMeal) {
             LogMealSheet()
         }

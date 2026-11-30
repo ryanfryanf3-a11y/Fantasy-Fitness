@@ -27,17 +27,19 @@ final class WorkoutSession {
     let startedAt: Date
     /// The day this workout counts for: the day it started, whenever it uploads.
     let workoutDate: String
+    let isExam: Bool
     private(set) var exercises: [Exercise]
     private(set) var sets: [LoggedSet]
     var currentName = ""
     let restTimer = RestTimer()
 
     /// Starts fresh for `quest`, or picks up `draft` where it was left.
-    init(quest: Quest?, draft: WorkoutDraft? = nil) {
+    init(quest: Quest?, draft: WorkoutDraft? = nil, isExam: Bool = false) {
         id = draft?.id ?? UUID()
         questID = draft?.questID ?? quest?.id
         startedAt = draft?.startedAt ?? .now
         workoutDate = draft?.workoutDate ?? LocalDate.string()
+        self.isExam = isExam
         let saved = draft?.sets ?? []
         sets = saved
 
@@ -50,6 +52,17 @@ final class WorkoutSession {
         // Start on the first lift the quest still needs.
         currentName = exercises.first { $0.target != nil && !isDone($0) }?.name
             ?? sets.last?.exercise ?? exercises.first?.name ?? ""
+    }
+
+    /// Sets up the warm-up and official lift exercises for a rank exam session.
+    func configureExamExercises(warmup: LiftTarget, lift: LiftTarget) {
+        exercises = [
+            Exercise(name: warmup.exercise, target: warmup),
+            Exercise(name: lift.exercise, target: lift)
+        ]
+        if currentName.isEmpty {
+            currentName = warmup.exercise
+        }
     }
 
     var current: Exercise? { exercises.first { $0.name == currentName } }
