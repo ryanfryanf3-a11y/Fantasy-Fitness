@@ -305,7 +305,9 @@ final class SyncService {
         async let profile: ProfileRow = client.from("profiles").select().eq("id", value: user).single().execute().value
         async let stats: [StatsRow] = client.from("stats").select().execute().value
         async let items: [ItemRow] = client.from("items").select().execute().value
-        async let inventory: [InventoryRow] = client.from("inventory").select("id, item_id, equipped").execute().value
+        async let inventory: [InventoryRow] = client.from("inventory")
+            .select("id, item_id, equipped, attack, defense, hp, regeneration, hit_chance, crit_chance")
+            .execute().value
         async let quests: [QuestRow] = client.from("quests")
             .select("id, kind, arc, title, rewards, starts_on, ends_on, quest_objectives(id, position, name, detail, target, progress, is_complete, metric, exercise, min_reps, min_weight_lb)")
             .lte("starts_on", value: today)
@@ -323,6 +325,9 @@ final class SyncService {
             .eq("eaten_on", value: today).execute().value
         async let sleep: [SleepLogRow] = client.from("sleep_logs").select("night_of, hours")
             .gte("night_of", value: LocalDate.yesterday()).order("night_of", ascending: false).limit(1).execute().value
+        // Tolerates a server that doesn't have the routines table yet.
+        async let routines: [RoutineRow]? = try? client.from("routines")
+            .select("preset_id, name, days, cycle_start").execute().value
 
         return ServerSnapshot(
             fetchedAt: .now,
@@ -339,7 +344,8 @@ final class SyncService {
             recipes: try await recipes,
             ingredients: try await ingredients,
             meals: try await meals,
-            lastSleep: try await sleep.first
+            lastSleep: try await sleep.first,
+            routine: await routines?.first
         )
     }
 

@@ -63,6 +63,8 @@ Supabase is the backend and the source of truth for anything that affects reward
 - `supabase/migrations/20261114000000_food_data.sql`: `foods`, `log_food_meal`, `create_recipe` working out macros from searched ingredients, and players can no longer write meal macro columns. Safe to re-run.
 - `supabase/functions/`: Edge Functions (Deno). `food-search` looks foods up on USDA FoodData Central; shared code and its tests are in `_shared/` (see "Edge Functions" below).
 - `supabase/migrations/20261108000000_character_appearance.sql`: `profiles.body_type` / `skin_tone` / `hair_style` / `hair_color`, which players update directly. Safe to re-run.
+- `supabase/migrations/20261128000000_cardio_minutes_enum.sql` + `20261128000100_routines.sql`: the `cardio_minutes` objective metric, `routines`, `save_routine`, and `generate_quests` building daily quests from the routine. Safe to re-run.
+- `supabase/migrations/20261129000000_community_recipes.sql`: recipes private until uploaded (`share_recipe`, `create_recipe(..., p_share)`, `recipes.shared_at`), ratings only on other players' shared recipes, `recipe_summaries` with the player's own rating. Safe to re-run.
 - `Fantasy Fitness/Config/Secrets.plist` (gitignored, never commit): `SUPABASE_URL` and `SUPABASE_ANON_KEY`. Copy `Secrets.example.plist` from the repo root to create it. Only the anon/publishable key goes in the app, never the service-role key.
 - `Fantasy Fitness/Services/`: `SupabaseConfig.swift` (reads the secrets, builds the client), `Rows.swift` (Codable row types and mapping to models), `LocalStore.swift` (SwiftData models and on-device storage), `SyncService.swift` (upload queue and refresh), `SleepService.swift` (sleep check-in), `FoodService.swift` (food search), `GameStore.swift` (the single `@Observable` store all views read from via `@Environment(GameStore.self)`).
 - Without a valid `Secrets.plist` the app runs in **offline demo mode** on the sample data in `Models/` (a banner says so); previews use `GameStore.preview`. Demo data lives in memory only. With keys, every screen shows real data from Supabase or its local copy; sample data is never shown to a signed-in player.
@@ -70,9 +72,11 @@ Supabase is the backend and the source of truth for anything that affects reward
 **Schema**
 - Players: `profiles` (name, class, rank, xp, generated `level` / `level_start_xp` / `next_level_xp`, energy, bodyweight, macro targets with a 1200 kcal floor, `has_completed_onboarding`, the character's look: `body_type`, `skin_tone`, `hair_style`, `hair_color`), `stats`, `inventory` (one row per owned item, `equipped`).
 - Raw activity (client writes): `workouts`, `workout_sets`, `cardio_logs`, `sleep_logs` (nightly hours only; raw HealthKit stays on device), `meal_logs`. Dates are the player's local date sent by the app.
-- Quests: `quest_templates` (server-only), per-player `quests` and `quest_objectives` (metric, target, progress, is_complete).
+- Quests: `quest_templates` (server-only), per-player `quests` and `quest_objectives` (metric, target, progress, is_complete). Metrics include `cardio_minutes` (sum of `cardio_logs.duration_min` that day) alongside `distance_km`.
+- Routines: `routines` (one per player: `preset_id`, `name`, `days` jsonb, `cycle_start`). Read-only to players; written through `save_routine`. See "Routines" under Game systems.
 - Catalogs: `items` (`attack_bonus` / `defense_bonus` are the battle numbers; new gear must set them to match its `effect` text), `dungeons`, `rank_exams`. Runs: `dungeon_runs`. Exams: `exam_attempts`.
-- Tavern: `recipes`, `recipe_ingredients`, `recipe_ratings` (taste / ease / cost), `recipe_summaries` view.
+- Tavern: `recipes` (`is_public` = shared with the community, `shared_at` = first upload), `recipe_ingredients`, `recipe_ratings` (taste / ease / cost), `recipe_summaries` view (averages, `rating_count`, and the signed-in player's `my_taste` / `my_ease` / `my_cost`).
+- Community recipes: a player's recipes are private until uploaded with `share_recipe(p_recipe_id, p_shared)` or `create_recipe(..., p_share => true)`. Players can't write `is_public` directly. The first upload clears any older ratings, so a recipe starts unrated; taking it down and uploading again keeps its ratings, so bad ones can't be wiped. Only other players can rate a shared recipe (RLS on `recipe_ratings`); one rating per player, which they can change. The shown rating is the average of those ratings. Starter recipes (no author) are always shared.
 - Food data: `foods` holds per-100 g kcal / protein / carbs / fat, copied from USDA by the Edge Functions (`source = 'usda'`, keyed by `fdc_id`; an `'estimate'` row belongs to the player in `created_by`). Players can't read or write it directly; they get food data from the functions. A searched recipe ingredient has `food_id` + `grams`; a plate meal keeps its `[{food_id, grams}]` in `meal_logs.items`.
 - `guilds`, `guild_members` (tables only so far). Storage buckets: `avatars`, `recipe-photos`, `lift-videos` (each user writes only under a folder named with their user id).
 
@@ -80,7 +84,7 @@ Supabase is the backend and the source of truth for anything that affects reward
 - RLS on every table; players read only their own rows (catalogs and public recipes are shared).
 - Column-level grants: players can insert raw data and edit a few profile fields (name, class, bodyweight, macro targets). XP, level, rank, Energy, stats, inventory and quest progress are written only by `security definer` functions.
 - New sign-ups get a profile, stats and starter gear from a trigger on `auth.users`.
-- Client RPCs: `complete_onboarding`, `generate_quests(p_today)`, `submit_workout`, `log_meal`, `log_food_meal`, `log_rested_night`, `equip_item` / `unequip_item`, `start_dungeon_run` / `finish_dungeon_run`, `unlocked_exams`, `create_recipe`. Logging meals, sleep and cardio recomputes quest progress via triggers. `complete_workout` remains for older builds; `submit_workout` calls it internally.
+- Client RPCs: `save_routine`, `complete_onboarding`, `generate_quests(p_today)`, `submit_workout`, `log_meal`, `log_food_meal`, `log_rested_night`, `equip_item` / `unequip_item`, `start_dungeon_run` / `finish_dungeon_run`, `unlocked_exams`, `create_recipe`, `share_recipe`. Logging meals, sleep and cardio recomputes quest progress via triggers. `complete_workout` remains for older builds; `submit_workout` calls it internally.
 - Meal macros always come from server data, because daily protein completes weekly quests: `log_meal` copies them from the recipe, and `log_food_meal(p_id, p_name, p_items, p_eaten_on)` sums `foods` × grams. Players can't write the macro columns of `meal_logs` or `recipes`. `create_recipe` (security definer) works out per-serving macros from the searched ingredients; typed-in ones are saved but not counted, and with none the macros stay null ("Macros pending").
 - Known gap: per-serving macros are fixed when a recipe is created, but players can still update `recipes.servings`. A recipe editor must go through an RPC that recomputes.
 - Stat formulas are placeholders (Strength from best Epley 1RM / bodyweight, Endurance from cardio minutes, Vitality from 7h+ nights) and only ever go up.
@@ -88,7 +92,8 @@ Supabase is the backend and the source of truth for anything that affects reward
 
 **New account starting values**
 - Created by the `on_auth_user_created` trigger: rank F, level 1, 0 XP, **4 Energy** (max 5), all stats 0, starter gear equipped (Iron Helm, Leather Jerkin, Oak Longsword, Copper Ring), default targets 2,400 kcal / 140 g protein / 260 g carbs / 70 g fat.
-- No quests until onboarding. `complete_onboarding` saves class, name and bodyweight, then posts the first quests based on the class: a daily (rotates through the class's workouts plus a rest day), a weekly (Forge Week; Rangers get Miles on the Map) and the first four-week story arc (The Iron Trial).
+- No quests until onboarding. The app saves the look the player picked to `profiles`, calls `save_routine` with their routine, then `complete_onboarding` saves class, name and bodyweight and posts the first quests: a daily (today's day of the routine), a weekly (Forge Week; Rangers get Miles on the Map, with targets lowered to what the routine plans) and the first four-week story arc (The Iron Trial).
+- Players from before routines have no `routines` row and keep the old daily rotation of class `quest_templates` until they pick a routine from the Quest Board.
 
 **Daily loop**
 - The app calls `generate_quests(p_today)` at the start of every sync, before uploading, so a workout logged offline counts toward today's quests. Once per local day it tops Energy up to **4** (anything banked above 4 is kept, up to max 5) and posts any missing daily/weekly/story quest. Dates more than a day away from the server's date are rejected.
@@ -104,7 +109,7 @@ The app reads from and writes to the device, and syncs with Supabase in the back
 |---|---|---|---|
 | Created by the user | Workouts, sets, meal logs, plates of searched foods, sleep check-ins (later: exam attempts, cardio) | Write locally first, queue for upload, never lost offline | `LocalWorkout`, `LocalSet`, `LocalMeal`, `LocalPlateMeal`, `LocalSleep` |
 | Owned by the server | Profile, stats, XP, inventory, quests, catalogs, recipes | Cache for instant display, refresh from the server, server always wins | `CachedSnapshot` |
-| Network only | Gear, dungeon runs, creating or rating recipes, food search (later: leaderboards, forum, PvP, raids) | Needs a connection; offline shows "You're offline" | Direct calls in `GameStore`; food search in `FoodService` |
+| Network only | Gear, dungeon runs, creating, sharing or rating recipes, food search (later: leaderboards, forum, PvP, raids) | Needs a connection; offline shows "You're offline" | Direct calls in `GameStore`; food search in `FoodService` |
 
 - **Who talks to Supabase:** views never do. `SyncService` owns uploads and refreshes. `GameStore` owns auth and the network-only actions, and turns snapshots into the models views read. `FoodService` calls the food-search Edge Function.
 - **Snapshot cache:** server-owned data is one JSON `ServerSnapshot` per player, replaced whole by each refresh. It's not split into SwiftData tables because the app never queries or edits it, and an undecodable snapshot is just an empty cache. Dated data is rechecked when shown: quests past `ends_on` are hidden, meals count only on the fetch day, sleep only for last night.
@@ -156,7 +161,16 @@ Other storage:
 
 **Level vs stats:** Level = total XP (consistency). Stats = capability (only rise when real performance rises).
 
-**Classes:** Warrior (strength), Ranger (endurance), Monk (calisthenics), Paladin (hybrid). Class sets default routine and bonus XP.
+**Classes:** Warrior (strength), Ranger (endurance), Monk (calisthenics), Paladin (hybrid). Class sets the routine presets offered and bonus XP.
+
+**Routines** (`Models/Routine.swift`, `Models/RoutinePresets.swift`, `Views/Routine/`, `supabase/migrations/20261128000100_routines.sql`)
+- A routine is a cycle of 1–14 days; each day is a rest day or 1–12 exercises: a lift (sets × reps, optional minimum weight, 0 = any weight or bodyweight), a distance (km) or a time (minutes). Days rotate in order from `cycle_start`, one per calendar day, and each becomes that day's daily quest (120 XP and a common chest; rest days are "Rest at the Inn", 60 XP).
+- Deload cycle: weeks 1–3 from `cycle_start` run as written, week 4 is a deload (half the sets rounded up, 85% of any set weight rounded down to 5 lb, 60% of distance and time), then it repeats. The quest arc shows "Week 2 of 4" or "Deload week". The story arc's "Week 4: Deload" is only a label.
+- Presets live in the app, three per class: Warrior Push Pull Legs / Upper Lower / Full Body 5×5; Ranger First 5K / 10K Builder / Half Marathon Base; Monk Bodyweight Full Body / Calisthenics Push Pull Legs / Calisthenics Upper Lower; Paladin Hybrid Athlete / Strength & Conditioning / Balanced Starter. The server never trusts them: `save_routine` checks every routine.
+- `save_routine` rules (mirrored in `RoutineRules`; keep them equal): names up to 40 characters (exercises 80), sets 1–10, reps 1–100, weight 0–2,000 lb, 0.5–100 km, 5–300 min, no lift twice in a day, at most one distance and one time goal per day (all of a day's cardio counts toward each), and each workout day must be real work (sets/6 + km/2 + minutes/15 ≥ 1) because it pays XP. At least one workout day.
+- Picking a different preset restarts the cycle at week 1, day 1; editing the same routine keeps its place. Saving rebuilds today's daily quest unless it's already complete.
+- Lift names must match what the Workout session logs (the daily quest opens the session with them as the plan). Cardio goals complete from `cardio_logs` (Apple Health).
+- UI: onboarding is four steps (name, bodyweight and class → preset → edit the routine → character look, using the same `AppearancePicker` as the Character tab's Customize sheet). After onboarding, the class button under the Quest Board sign ("Warrior · Push Pull Legs · Week 2 of 4") opens `RoutineSheet` to edit days and exercises or switch presets. Saving needs a connection; demo mode builds the daily quest locally with `Routine.demoQuest`.
 
 **Core loop:** Train → Grow (level, stats, unlock exams) → Fight (dungeons/bosses, costs Energy) → Loot → Train. Every day starts with 4 Energy; each dungeon run costs 1; real activity and sleep add more.
 
@@ -174,16 +188,16 @@ Other storage:
 
 App shell: `TabView` with a `NavigationStack` per tab. Title screen and onboarding sit outside it, gated by a `hasCompletedOnboarding` flag.
 
-- **Title screen** → New game → **Onboarding** (class, goals, program) → Guild Hall
+- **Title screen** → New game → **Onboarding** (name and class → routine preset → customize routine → character look) → Guild Hall
 - **Title screen** → Continue → **Guild Hall**
 - **Settings** (profile, sync, units) reachable from Title and Guild Hall
 
 Tabs:
 1. **Guild Hall** (home hub: today's quests, Energy, unlocked exams)
-2. **Quests**: Quest board → Workout session → Quest complete → Loot reveal
+2. **Quests**: Quest board → Workout session → Quest complete → Loot reveal; the class button on the Quest board opens the Routine sheet
 3. **Character**: Character sheet (with the character and Customize) → Inventory → Item detail → Equip/compare
 4. **Dungeons**: Dungeon map → Loadout → Battle → Loot reveal
-5. **Tavern**: Meal library → Recipe detail → Log meal → Rate recipe; Log a meal and Create recipe open as sheets
+5. **Tavern**: Community / My recipes shelves (Community has a search box matching every word against name, ingredients, meal and macro profile, plus meal-type chips; it filters the shared recipes already loaded, so it works offline) → Recipe detail → Log meal, Rate recipe (other players' shared recipes) or Share with the community / Remove from community (your own); Log a meal and Create recipe (with a "Share with the community" option, off by default) open as sheets
 
 Notes:
 - **Loot reveal** is shared by Quests and Dungeons: build once as a reusable view/modal.

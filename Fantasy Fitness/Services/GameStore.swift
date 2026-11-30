@@ -33,6 +33,10 @@ final class GameStore {
     private(set) var recipes: [Recipe] = []
     private(set) var rations = DailyRations(eaten: .zero, target: .zero)
     private(set) var unlockedExams: [RankExam] = []
+    private(set) var unlockedExam: RankExam?
+    /// The player's training routine; daily quests are built from it. Nil for players
+    /// who joined before routines (they get the class quest rotation until they pick one).
+    private(set) var routine: Routine?
     /// The workout left unfinished, shown as "Resume workout".
     private(set) var workoutDraft: WorkoutDraft?
     /// Workout session or battle on screen; reward reveals wait until it closes.
@@ -289,10 +293,10 @@ final class GameStore {
 
         catalog = Dictionary(snapshot.items.compactMap(\.item).map { ($0.itemID, $0) }, uniquingKeysWith: { a, _ in a })
         inventory = snapshot.inventory.compactMap { row in
-            catalog[row.itemID]?.ownedInstance(id: row.id)
+            catalog[row.itemID]?.ownedInstance(id: row.id, stats: row.instanceStats)
         }
         let equipped = snapshot.inventory.filter(\.equipped).compactMap { row in
-            catalog[row.itemID]?.ownedInstance(id: row.id)
+            catalog[row.itemID]?.ownedInstance(id: row.id, stats: row.instanceStats)
         }
         profile = snapshot.profile.profile(stats: snapshot.stats, equipped: equipped)
 
@@ -301,6 +305,7 @@ final class GameStore {
             if let quest = row.quest, byKind[quest.kind] == nil { byKind[quest.kind] = quest }
         }
         quests = byKind
+        routine = snapshot.routine?.routine
 
         let cleared = Set(snapshot.clearedDungeonIDs)
         dungeons = snapshot.dungeons.map { $0.dungeon(playerRank: snapshot.profile.rank, cleared: cleared) }
@@ -344,6 +349,9 @@ final class GameStore {
         recipes = Recipe.samples
         rations = .sample
         unlockedExams = [.sample]
+        unlockedExam = .sample
+        routine = RoutinePreset.presets(for: .warrior).first?.routine
+        routine?.cycleStart = LocalDate.string(for: Calendar.current.date(byAdding: .day, value: -15, to: .now) ?? .now)
         sleep.setUser(nil, isDemo: true)
         isSignedIn = true
         loadState = .loaded
@@ -353,13 +361,25 @@ final class GameStore {
 
     // MARK: - Onboarding
 
-    func completeOnboarding(guildClass: GuildClass, displayName: String, bodyweightLb: Double?) async -> Bool {
+    /// Saves the routine, then the class, name and bodyweight; the server posts the first
+    /// quests from the routine.
+    func completeOnboarding(guildClass: GuildClass, displayName: String, bodyweightLb: Double?,
+                            routine: Routine, appearance: Appearance) async -> Bool {
         guard let client else {
             profile?.guildClass = guildClass
+            profile?.appearance = appearance
             profile?.hasCompletedOnboarding = true
+            useDemoRoutine(routine)
             return true
         }
+        guard let userID else { return false }
+        // complete_onboarding goes last, so a failure leaves the player in onboarding to retry.
         return await perform {
+            try await client.from("profiles")
+                .update(AppearanceUpdate(appearance))
+                .eq("id", value: userID)
+                .execute()
+            try await client.rpc("save_routine", params: SaveRoutineParams(routine)).execute()
             try await client.rpc("complete_onboarding", params: OnboardingParams(
                 p_class: guildClass.rawValue,
                 p_display_name: displayName,
@@ -378,6 +398,28 @@ final class GameStore {
                 .eq("id", value: userID)
                 .execute()
         }
+    }
+
+    // MARK: - Routine
+
+    /// Saves an edited or newly picked routine (needs a connection). Today's daily quest
+    /// follows it straight away unless it's already complete.
+    func saveRoutine(_ routine: Routine) async -> Bool {
+        guard let client else {
+            useDemoRoutine(routine)
+            return true
+        }
+        return await perform {
+            try await client.rpc("save_routine", params: SaveRoutineParams(routine)).execute()
+        }
+    }
+
+    /// Demo mode has no server, so it builds today's quest the way the server would.
+    private func useDemoRoutine(_ new: Routine) {
+        var new = new
+        new.cycleStart = new.presetID == routine?.presetID ? routine?.cycleStart : LocalDate.string()
+        routine = new
+        quests[.daily] = new.demoQuest()
     }
 
     // MARK: - Gear
@@ -509,7 +551,11 @@ final class GameStore {
     }
 
     func rate(_ recipe: Recipe, taste: Int, ease: Int, cost: Int) async -> Bool {
-        guard let client, let recipeID = UUID(uuidString: recipe.id) else { return true }
+        guard recipe.canBeRated else { return false }
+        guard let client, let recipeID = UUID(uuidString: recipe.id) else {
+            updateRecipe(recipe.id) { $0.myRating = MyRecipeRating(taste: taste, ease: ease, cost: cost) }
+            return true
+        }
         return await perform {
             try await client.from("recipe_ratings")
                 .upsert(NewRating(recipe_id: recipeID, taste: taste, ease: ease, cost: cost),
@@ -518,10 +564,30 @@ final class GameStore {
         }
     }
 
+    /// Uploads one of the player's recipes to the community database, or takes it down.
+    /// Ratings start blank on the first upload and are kept if it's taken down and put back.
+    func setShared(_ recipe: Recipe, _ shared: Bool) async -> Bool {
+        guard recipe.isMine else { return false }
+        guard let client, let recipeID = UUID(uuidString: recipe.id) else {
+            updateRecipe(recipe.id) { $0.isShared = shared }
+            return true
+        }
+        return await perform {
+            try await client.rpc("share_recipe", params: ShareRecipeParams(p_recipe_id: recipeID, p_shared: shared))
+                .execute()
+        }
+    }
+
+    /// Demo mode only: changes a recipe in place.
+    private func updateRecipe(_ id: String, _ change: (inout Recipe) -> Void) {
+        guard let index = recipes.firstIndex(where: { $0.id == id }) else { return }
+        change(&recipes[index])
+    }
+
     /// The server works out per-serving macros from the ingredients picked from the food
     /// search; typed-in ingredients are saved but not counted.
     func createRecipe(name: String, mealType: MealType, minutes: Int = 15, servings: Int = 1,
-                      ingredients: [RecipeIngredientDraft]) async -> Bool {
+                      ingredients: [RecipeIngredientDraft], share: Bool = false) async -> Bool {
         let name = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(FoodLimits.nameLength))
         guard let client else {
             let counted = ingredients.compactMap { draft in draft.food.map { ($0.per100g, draft.grams) } }
@@ -529,7 +595,7 @@ final class GameStore {
                                   servings: servings,
                                   macros: counted.isEmpty ? .zero : FoodMath.perServing(counted, servings: servings),
                                   ingredients: ingredients.map(\.ingredient),
-                                  ratings: RecipeRatings(taste: 0, ease: 0, cost: 0, count: 0), isMine: true))
+                                  ratings: .none, isMine: true, isShared: share))
             return true
         }
         return await perform {
@@ -543,7 +609,8 @@ final class GameStore {
                         NewIngredient(name: draft.name, amount: FoodMath.gramsText(draft.grams), food_id: $0.id,
                                       grams: draft.grams)
                     } ?? NewIngredient(name: draft.name, amount: draft.amount)
-                }
+                },
+                p_share: share
             )).execute()
         }
     }
@@ -673,11 +740,31 @@ struct RewardReveal: Identifiable {
 
 // MARK: - RPC parameters
 
+extension SaveRoutineParams {
+    init(_ routine: Routine) {
+        self.init(p_preset_id: routine.presetID, p_name: routine.name.trimmingCharacters(in: .whitespaces),
+                  p_days: routine.days.map(RoutineDayPayload.init), p_today: LocalDate.string())
+    }
+}
+
 nonisolated private struct OnboardingParams: Encodable, Sendable {
     let p_class: String
     let p_display_name: String
     let p_bodyweight_lb: Double?
     let p_today: String
+
+    // Sends a skipped bodyweight as null; PostgREST can't match the function without the key.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(p_class, forKey: .p_class)
+        try container.encode(p_display_name, forKey: .p_display_name)
+        try container.encode(p_bodyweight_lb, forKey: .p_bodyweight_lb)
+        try container.encode(p_today, forKey: .p_today)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case p_class, p_display_name, p_bodyweight_lb, p_today
+    }
 }
 
 nonisolated private struct AppearanceUpdate: Encodable, Sendable {
@@ -705,6 +792,12 @@ nonisolated private struct CreateRecipeParams: Encodable, Sendable {
     let p_minutes: Int
     let p_servings: Int
     let p_ingredients: [NewIngredient]
+    let p_share: Bool
+}
+
+nonisolated private struct ShareRecipeParams: Encodable, Sendable {
+    let p_recipe_id: UUID
+    let p_shared: Bool
 }
 
 nonisolated private struct StepLogRow: Encodable, Sendable {

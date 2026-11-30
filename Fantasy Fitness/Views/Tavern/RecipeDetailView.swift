@@ -11,6 +11,8 @@ struct RecipeDetailView: View {
     @Environment(GameStore.self) private var store
     @State private var isLogged = false
     @State private var showingRating = false
+    @State private var confirmingShare = false
+    @State private var isSharing = false
 
     /// The store's copy, so new ratings show after a reload.
     private var latest: Recipe { store.recipes.first { $0.id == recipe.id } ?? recipe }
@@ -58,14 +60,32 @@ struct RecipeDetailView: View {
                     }
                 }
 
-                Text("Ratings")
-                    .font(.alegreya(18))
-                    .foregroundStyle(Theme.ink)
-                    .padding(.top, 18)
+                HStack(alignment: .firstTextBaseline) {
+                    Text("Ratings")
+                        .font(.alegreya(18))
+                        .foregroundStyle(Theme.ink)
+                    Spacer()
+                    if latest.isShared && !latest.ratings.isEmpty {
+                        Text("Average of \(latest.ratings.countLabel)")
+                            .font(.alegreyaSans(14, weight: .medium))
+                            .foregroundStyle(Theme.inkSecondary)
+                    }
+                }
+                .padding(.top, 18)
                 VStack(spacing: 8) {
-                    ratingRow("Taste", latest.ratings.taste)
-                    ratingRow("Ease", latest.ratings.ease)
-                    ratingRow("Cost", latest.ratings.cost)
+                    if !latest.isShared {
+                        ratingNote("Private. Share it with the community and other players can rate it.")
+                    } else if latest.ratings.isEmpty {
+                        ratingNote(latest.isMine ? "No ratings yet. Other players can rate it now that it's shared."
+                                                 : "No ratings yet. Be the first to rate it.")
+                    } else {
+                        ratingRow("Taste", latest.ratings.taste)
+                        ratingRow("Ease", latest.ratings.ease)
+                        ratingRow("Cost", latest.ratings.cost)
+                    }
+                    if let mine = latest.myRating {
+                        ratingNote("Your rating: taste \(mine.taste), ease \(mine.ease), cost \(mine.cost)")
+                    }
                     HStack {
                         Text("Macro profile")
                             .font(.alegreyaSans(16, weight: .bold))
@@ -88,14 +108,57 @@ struct RecipeDetailView: View {
                 .disabled(isLogged)
                 .padding(.top, 22)
 
-                Button("Rate recipe") { showingRating = true }
+                if latest.canBeRated {
+                    Button(latest.myRating == nil ? "Rate recipe" : "Change your rating") { showingRating = true }
+                        .buttonStyle(.chunky(.wood))
+                        .padding(.top, 12)
+                }
+
+                if latest.isMine {
+                    Button {
+                        if latest.isShared {
+                            Task { await setShared(false) }
+                        } else {
+                            confirmingShare = true
+                        }
+                    } label: {
+                        if isSharing {
+                            ProgressView().tint(Theme.cream)
+                        } else {
+                            Label(latest.isShared ? "Remove from community" : "Share with the community",
+                                  systemImage: latest.isShared ? "eye.slash" : "square.and.arrow.up")
+                        }
+                    }
                     .buttonStyle(.chunky(.wood))
+                    .disabled(isSharing)
                     .padding(.top, 12)
+                }
             }
         }
         .sheet(isPresented: $showingRating) {
             RateRecipeSheet(recipe: latest)
         }
+        .confirmationDialog("Share \(latest.name) with the community?", isPresented: $confirmingShare,
+                            titleVisibility: .visible) {
+            Button("Share recipe") { Task { await setShared(true) } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Every player can see its name, ingredients and macros, log it and rate it. Ratings start blank.")
+        }
+    }
+
+    private func setShared(_ shared: Bool) async {
+        isSharing = true
+        _ = await store.setShared(latest, shared)
+        isSharing = false
+    }
+
+    private func ratingNote(_ text: String) -> some View {
+        Text(text)
+            .font(.alegreyaSans(15))
+            .foregroundStyle(Theme.inkSecondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     /// Once a recipe has searched ingredients, typed-in ones are marked as not counted.

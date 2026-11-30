@@ -120,10 +120,26 @@ nonisolated struct InventoryRow: Codable, Sendable {
     let id: UUID?
     let itemID: String
     let equipped: Bool
+    let attack: Int?
+    let defense: Int?
+    let hp: Int?
+    let regeneration: Int?
+    let hitChance: Double?
+    let critChance: Double?
 
     enum CodingKeys: String, CodingKey {
-        case id, equipped
+        case id, equipped, attack, defense, hp, regeneration
         case itemID = "item_id"
+        case hitChance = "hit_chance"
+        case critChance = "crit_chance"
+    }
+
+    var instanceStats: ItemInstanceStats? {
+        guard let attack, let defense, let hp, let regeneration, let hitChance, let critChance else {
+            return nil
+        }
+        return ItemInstanceStats(attack: attack, defense: defense, hp: hp, regeneration: regeneration,
+                                 hitChance: hitChance, critChance: critChance)
     }
 }
 
@@ -304,6 +320,11 @@ nonisolated struct RecipeSummaryRow: Codable, Sendable {
     let avgEase: Double
     let avgCost: Double
     let ratingCount: Int
+    /// Optional, so snapshots cached before community recipes still decode.
+    let isPublic: Bool?
+    let myTaste: Int?
+    let myEase: Int?
+    let myCost: Int?
 
     enum CodingKeys: String, CodingKey {
         case id, name, minutes, servings, calories
@@ -316,6 +337,10 @@ nonisolated struct RecipeSummaryRow: Codable, Sendable {
         case avgEase = "avg_ease"
         case avgCost = "avg_cost"
         case ratingCount = "rating_count"
+        case isPublic = "is_public"
+        case myTaste = "my_taste"
+        case myEase = "my_ease"
+        case myCost = "my_cost"
     }
 
     func recipe(ingredients: [Ingredient], currentUser: UUID?) -> Recipe {
@@ -329,8 +354,15 @@ nonisolated struct RecipeSummaryRow: Codable, Sendable {
             macros: Macros(calories: calories ?? 0, protein: proteinG ?? 0, carbs: carbsG ?? 0, fat: fatG ?? 0),
             ingredients: ingredients,
             ratings: RecipeRatings(taste: avgTaste, ease: avgEase, cost: avgCost, count: ratingCount),
-            isMine: authorID != nil && authorID == currentUser
+            isMine: authorID != nil && authorID == currentUser,
+            isShared: isPublic ?? true,
+            myRating: myRating
         )
+    }
+
+    private var myRating: MyRecipeRating? {
+        guard let myTaste, let myEase, let myCost else { return nil }
+        return MyRecipeRating(taste: myTaste, ease: myEase, cost: myCost)
     }
 }
 
@@ -446,6 +478,47 @@ nonisolated struct ServerSnapshot: Codable, Sendable {
     let ingredients: [IngredientRow]
     let meals: [MealLogRow]
     let lastSleep: SleepLogRow?
+    /// Optional so caches saved before routines existed still decode.
+    var routine: RoutineRow? = nil
+}
+
+// MARK: - Routine
+
+nonisolated struct RoutineRow: Codable, Sendable {
+    let presetID: String?
+    let name: String
+    let days: [RoutineDayPayload]
+    let cycleStart: String
+
+    enum CodingKeys: String, CodingKey {
+        case name, days
+        case presetID = "preset_id"
+        case cycleStart = "cycle_start"
+    }
+
+    var routine: Routine {
+        Routine(presetID: presetID, name: name, days: days.map(\.day), cycleStart: cycleStart)
+    }
+}
+
+nonisolated struct SaveRoutineParams: Encodable, Sendable {
+    let p_preset_id: String?
+    let p_name: String
+    let p_days: [RoutineDayPayload]
+    let p_today: String
+
+    // Sends a missing preset as null; PostgREST can't match the function without the key.
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(p_preset_id, forKey: .p_preset_id)
+        try container.encode(p_name, forKey: .p_name)
+        try container.encode(p_days, forKey: .p_days)
+        try container.encode(p_today, forKey: .p_today)
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case p_preset_id, p_name, p_days, p_today
+    }
 }
 
 // MARK: - Writes
@@ -518,5 +591,12 @@ nonisolated enum LocalDate {
 
     static func yesterday(calendar: Calendar = .current) -> String {
         string(for: calendar.date(byAdding: .day, value: -1, to: .now) ?? .now, calendar: calendar)
+    }
+
+    /// Start of the local day for "yyyy-MM-dd", or nil if it isn't one.
+    static func date(from string: String, calendar: Calendar = .current) -> Date? {
+        let parts = string.split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3 else { return nil }
+        return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 }
