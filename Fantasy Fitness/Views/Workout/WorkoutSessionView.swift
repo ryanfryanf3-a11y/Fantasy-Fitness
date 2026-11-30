@@ -342,7 +342,7 @@ struct WorkoutSessionView: View {
 }
 
 /// − value + control with 44 pt buttons.
-private struct ValueStepper: View {
+struct ValueStepper: View {
     let title: String
     let value: String
     let step: String

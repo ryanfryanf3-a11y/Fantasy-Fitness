@@ -32,7 +32,7 @@ final class GameStore {
     private(set) var dungeons: [Dungeon] = []
     private(set) var recipes: [Recipe] = []
     private(set) var rations = DailyRations(eaten: .zero, target: .zero)
-    private(set) var unlockedExam: RankExam?
+    private(set) var unlockedExams: [RankExam] = []
     /// The workout left unfinished, shown as "Resume workout".
     private(set) var workoutDraft: WorkoutDraft?
     /// Workout session or battle on screen; reward reveals wait until it closes.
@@ -65,6 +65,7 @@ final class GameStore {
     var player: PlayerProfile { profile ?? .empty }
     var equippedIDs: Set<String> { Set(player.equipped.map(\.id)) }
     var refreshError: String? { sync.refreshError }
+    var unlockedExam: RankExam? { unlockedExams.first }
 
     /// The next uploaded workout to celebrate, once nothing full screen is in the way.
     var rewardReveal: RewardReveal? {
@@ -158,7 +159,7 @@ final class GameStore {
         inventory = []
         dungeons = []
         recipes = []
-        unlockedExam = nil
+        unlockedExams = []
         workoutDraft = nil
     }
 
@@ -303,7 +304,7 @@ final class GameStore {
 
         let cleared = Set(snapshot.clearedDungeonIDs)
         dungeons = snapshot.dungeons.map { $0.dungeon(playerRank: snapshot.profile.rank, cleared: cleared) }
-        unlockedExam = snapshot.exams.first?.exam(bodyweight: snapshot.profile.bodyweightLb)
+        unlockedExams = snapshot.exams.map { $0.exam(bodyweight: snapshot.profile.bodyweightLb) }
 
         let ingredients = Dictionary(grouping: snapshot.ingredients, by: \.recipeID)
         recipes = snapshot.recipes.map { row in
@@ -342,7 +343,7 @@ final class GameStore {
         dungeons = Dungeon.sampleMap
         recipes = Recipe.samples
         rations = .sample
-        unlockedExam = .sample
+        unlockedExams = [.sample]
         sleep.setUser(nil, isDemo: true)
         isSignedIn = true
         loadState = .loaded
@@ -365,6 +366,17 @@ final class GameStore {
                 p_bodyweight_lb: bodyweightLb,
                 p_today: LocalDate.string()
             )).execute()
+        }
+    }
+
+    func updateBodyweight(_ bodyweightLb: Double) async -> Bool {
+        profile?.bodyweightLb = bodyweightLb
+        guard let client, let userID else { return true }
+        return await perform {
+            try await client.from("profiles")
+                .update(["bodyweight_lb": bodyweightLb])
+                .eq("id", value: userID)
+                .execute()
         }
     }
 
