@@ -33,7 +33,6 @@ final class GameStore {
     private(set) var recipes: [Recipe] = []
     private(set) var rations = DailyRations(eaten: .zero, target: .zero)
     private(set) var unlockedExams: [RankExam] = []
-    private(set) var unlockedExam: RankExam?
     /// The player's training routine; daily quests are built from it. Nil for players
     /// who joined before routines (they get the class quest rotation until they pick one).
     private(set) var routine: Routine?
@@ -349,7 +348,6 @@ final class GameStore {
         recipes = Recipe.samples
         rations = .sample
         unlockedExams = [.sample]
-        unlockedExam = .sample
         routine = RoutinePreset.presets(for: .warrior).first?.routine
         routine?.cycleStart = LocalDate.string(for: Calendar.current.date(byAdding: .day, value: -15, to: .now) ?? .now)
         sleep.setUser(nil, isDemo: true)

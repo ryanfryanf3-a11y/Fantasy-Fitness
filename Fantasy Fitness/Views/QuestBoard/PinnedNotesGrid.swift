@@ -10,6 +10,7 @@ struct PinnedNotesGrid: View {
     var kind: QuestKind = .daily
 
     @Environment(GameStore.self) private var store
+    @State private var activeExam: RankExam?
 
     private var rations: DailyRations { store.rations }
     private var isWeekly: Bool { kind == .weekly }
@@ -81,12 +82,13 @@ struct PinnedNotesGrid: View {
                 dailyMarchCard
             }
 
-            if let exam = store.unlockedExam {
+            ForEach(store.unlockedExams) { exam in
                 ExamNoticeCard(exam: exam) {
-                    // TODO: launch Workout session in exam mode
+                    activeExam = exam
                 }
             }
         }
+        .rankExamCover($activeExam, store: store)
     }
 
     private var dailyMarchCard: some View {
